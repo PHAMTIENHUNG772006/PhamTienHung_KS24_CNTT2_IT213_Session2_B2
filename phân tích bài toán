@@ -1,0 +1,27 @@
+1. Cơ chế Tokenization & Đặc thù Tiếng ViệtTokenization: Là quá trình cắt văn bản thô thành các đơn vị nhỏ (tokens - từ, subword, ký tự) rồi ánh xạ thành token ID số nguyên để LLM xử lý.
+
+2. Vì sao Tiếng Việt tốn nhiều token hơn Tiếng Anh:
+- Tập dữ liệu từ điển (Vocabulary): Các tokenizer (như BPE của Qwen/Llama) được tối ưu cho tiếng Anh, nên 1 từ tiếng Anh thường trọn vẹn trong 1 token.
+- Ký tự có dấu & phân mảnh Subword: Tiếng Việt có nhiều dấu thanh/nguyên âm có dấu (ă, â, đ, ê...), khi không có sẵn trong từ điển, tokenizer phải phân tách thành nhiều subword hoặc từng byte UTF-8.Tỷ lệ tiêu hao: Tiếng Anh tốn khoảng 0.75 token/từ, trong khi tiếng Việt tốn 1.4 – 1.8 tokens/từ.
+- 2. Hiện tượng lỗi & Hậu quả khi gửi 12,000 tokensHiện tượng: Tràn ngữ cảnh (Context Truncation). Request (12k tokens) vượt quá giới hạn mặc định num_ctx = 8,192 của Ollama, dẫn đến việc hệ thống tự động cắt bỏ phần nội dung vượt ngưỡng (~4,000 tokens).Hậu quả:Mất thông tin: Toàn bộ nội dung ở cuối tài liệu (khoảng 33%) không được mô hình đọc.Tóm tắt thiếu/sai lệch: Bản tóm tắt bị cụt ý, thiếu kết luận và các lưu ý kỹ thuật quan trọng. 
+=> Ảo giác (Hallucination): Mô hình có xu hướng tự "bịa" nội dung để bù đắp ngữ cảnh bị mất.3. Hai giải pháp kỹ thuật khắc phục
+3. Giải pháp 1: Tăng num_ctx trong Modelfile của OllamaMở rộng cửa sổ ngữ cảnh để nhận trọn vẹn tài liệu trong một lần gọi (Single-pass).Tạo file Modelfile:DockerfileFROM qwen2.5-coder:7b
+   PARAMETER num_ctx 16384
+   Build và chạy lại mô hình:Bashollama create qwen2.5-coder-16k -f ./Modelfile
+   ollama run qwen2.5-coder-16k
+   Đánh giá: Dễ làm, giữ trọn liên kết văn bản, nhưng đòi hỏi máy chủ/máy trạm có nhiều VRAM hơn để chứa KV Cache.
+4. Giải pháp 2: Pipeline Chunking & MapReduce
+3. Hai giải pháp kỹ thuật khắc phục
+Giải pháp 1: Tăng num_ctx trong Modelfile của OllamaMở rộng cửa sổ ngữ cảnh để nhận trọn vẹn tài liệu trong một lần gọi (Single-pass).Tạo file Modelfile:DockerfileFROM qwen2.5-coder:7b
+PARAMETER num_ctx 16384
+Build và chạy lại mô hình:Bashollama create qwen2.5-coder-16k -f ./Modelfile
+ollama run qwen2.5-coder-16k
+Đánh giá: Dễ làm, giữ trọn liên kết văn bản, nhưng đòi hỏi máy chủ/máy trạm có nhiều VRAM hơn để chứa KV Cache.
+Giải pháp 2: Pipeline Chunking & MapReduce
+Chia nhỏ văn bản để tóm tắt từng phần, sau đó tổng hợp lại.
+Chunking: Cắt tài liệu 12,000 tokens thành 3 đoạn (~4,000 tokens/đoạn) có gối đầu (overlap ~200 tokens).
+Map Phase: Gửi từng đoạn vào LLM để tạo ra 3 bản tóm tắt con:
+$$\text{Summary}_i = \text{LLM}(\text{Prompt}_{\text{map}} + \text{Chunk}_i)$$
+Reduce Phase: Gộp 3 bản tóm tắt con và gửi vào LLM một lần cuối để tạo kết quả tổng thể:
+$$\text{Final\_Summary} = \text{LLM}(\text{Prompt}_{\text{reduce}} + [\text{Summary}_1 + \text{Summary}_2 + \text{Summary}_3])$$
+=> Đánh giá: Không lo giới hạn VRAM hay độ dài tài liệu; xử lý được tài liệu quy mô lớn không giới hạn.
